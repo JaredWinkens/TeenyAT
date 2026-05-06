@@ -1,8 +1,12 @@
-; WACK-A-MOLE for TeenyAT Edison Experiment Board
+; WACK-A-MOLE program for the TeenyAT Edison Experiment Board
+; Author: Jared Winkens
+; Description: Moles randomly pop up from 8 holes, and the player must hit them by pressing the corresponding button before they disappear. 
 ; Controls:
 ;   Top row holes:    Q W E R
 ;   Bottom row holes: A S D F
+;   Restart at game-over: D-pad LEFT
 
+; TeenyAT Constants
 .const PORT_A_DIR 0x8000
 .const PORT_B_DIR 0x8001
 .const PORT_A 0x8002
@@ -20,6 +24,7 @@
 .const BUTTON_MASK 0xFF00
 .const NO_INDEX -1
 
+; Input bit masks
 .const Q_KEY 0x8000
 .const W_KEY 0x4000
 .const E_KEY 0x2000
@@ -33,6 +38,7 @@
 
 .const TOTAL_ROUNDS 30
 
+; Difficulty tuning
 .const EASY_START_DELAY 260
 .const EASY_MIN_DELAY 180
 .const EASY_DECAY 1
@@ -45,19 +51,23 @@
 .const HARD_MIN_DELAY 20
 .const HARD_DECAY 3
 
-.const HOLE_CHAR 'o'
-.const MOLE_CHAR 'M'
+.const HIT_FLASH_FRAMES 30
+
+; Render glyphs
+.const HOLE_CHAR 0x87
+.const MOLE_CHAR 0xF3
 .const HIT_CHAR '*'
 
+; HUD/screen cursor locations
 .const STATS_XY 0x0000
 .const SCORE_XY 0x0200
 .const MISS_XY 0x0700
 .const ROUND_XY 0x0C00
 
 .const START_L0_XY 0x0100
-.const START_L1_XY 0x0001
+.const START_L1_XY 0x0101
 .const START_L2_XY 0x0102
-.const START_L3_XY 0x0203
+.const START_L3_XY 0x0103
 
 .const GAMEOVER_L0_XY 0x0500
 .const GAMEOVER_L1_XY 0x0301
@@ -72,8 +82,10 @@
 .const MISS_TONE 0x01D0
 .const WRONG_TONE 0x01B0
 
+; Jump over variables and data to code entry point.
     jmp !init
 
+; Runtime state
 .var ACTIVE_MOLE 0
 .var SCORE 0
 .var MISSES 0
@@ -84,6 +96,7 @@
 .var PREV_BUTTON_STATE 0
 .var HIT_FLAG 0
 
+; Program setup, start screen, and game loop entry.
 !init
     set rA, 0xFFFF
     str [PORT_A_DIR], rA
@@ -116,6 +129,7 @@
     cal !wait_for_escape_release
     jmp !init
 
+; Reset state for a fresh run after difficulty selection.
 !reset_game_state
     str [SCORE], rZ
     str [MISSES], rZ
@@ -150,6 +164,7 @@
     str [HIT_FLAG], rZ
     lod rE, [ROUND_DELAY]
 
+; One active-mole window. Player can hit once before timeout.
 !round_loop
     cal !get_new_press_index_rB
     cmp rB, NO_INDEX
@@ -175,6 +190,7 @@
     set rB, HIT_CHAR
     cal !draw_hole_char
     cal !hit_buzz
+    cal !hold_hit_marker
 
     set rE, rZ
     jmp !round_after_input
@@ -266,6 +282,7 @@
     pop rA
     ret
 
+; Clears LCD and draws HUD + all 8 hole tiles.
 !draw_board
     psh rA
     psh rB
@@ -310,6 +327,7 @@
     pop rC
     ret
 
+; Refreshes score/miss/round counters on row 0.
 !update_stats
     psh rA
     psh rB
@@ -352,6 +370,7 @@
     pop rA
     ret
 
+; Splash screen shown before choosing difficulty.
 !show_start_screen
     psh rA
     psh rB
@@ -382,6 +401,7 @@
     pop rA
     ret
 
+; Waits for Q/W/E and applies timing profile.
 !choose_difficulty
     psh rA
 
@@ -430,6 +450,7 @@
     pop rA
     ret
 
+; End screen with final score and misses.
 !show_game_over
     psh rA
     psh rB
@@ -468,6 +489,7 @@
     pop rA
     ret
 
+; Prints a zero-terminated .raw string whose address is in rB.
 !print_string_rB
     psh rA
 
@@ -494,6 +516,7 @@
     pop rA
     ret
 
+; Wait until all gameplay buttons are released (debounce/edge reset).
 !wait_for_button_release
     psh rA
 !wait_release_loop
@@ -504,6 +527,7 @@
     pop rA
     ret
 
+; Wait for and release dedicated restart input (D-pad LEFT / ESC_KEY).
 !wait_for_escape_button
     psh rA
 !wait_for_escape_loop
@@ -524,6 +548,7 @@
     pop rA
     ret
 
+; Feedback and timing helpers.
 !hit_buzz
     psh rA
     set rA, HIT_TONE
@@ -562,6 +587,16 @@
     pop rC
     ret
 
+; Keeps hit marker visible long enough to read.
+!hold_hit_marker
+    psh rC
+    set rC, HIT_FLASH_FRAMES
+!hold_hit_marker_loop
+    cal !frame_delay
+    lup rC, !hold_hit_marker_loop
+    pop rC
+    ret
+
 !beep_delay
     psh rC
     set rC, 12
@@ -580,6 +615,7 @@
     pop rC
     ret
 
+; Data tables and text
 !HOLE_X
 .raw 2 6 10 14 2 6 10 14
 
@@ -596,16 +632,16 @@
 .raw 'Q' 'W' 'E' 'R' ' ' 't' 'o' 'p' ' ' ' ' 'A' 'S' 'D' 'F' ' ' 'b' 'o' 't' 0
 
 !START_LINE_0
-.raw 'T' 'E' 'E' 'N' 'Y' 'A' 'T' ' ' 'W' 'A' 'C' 'K' ' ' 'M' 'O' 'L' 'E' 0
+.raw 'W' 'A' 'C' 'K' ' ' 'A' ' ' 'M' 'O' 'L' 'E' 0
 
 !START_LINE_1
-.raw 'Q' ':' 'E' 'a' 's' 'y' ' ' 'W' ':' 'M' 'e' 'd' 'i' 'u' 'm' 0
+.raw 'Q' ':' 'E' 'a' 's' 'y' ' ' ' ' ' ' ' ' 'P' 'i' 'c' 'k' ' ' 'a' 0
 
 !START_LINE_2
-.raw 'E' ':' 'H' 'a' 'r' 'd' ' ' ' ' 'P' 'i' 'c' 'k' ' ' 'o' 'n' 'e' 0
+.raw 'W' ':' 'M' 'e' 'd' 'i' 'u' 'm' ' ' ' ' 'M' 'o' 'd' 'e' 0
 
 !START_LINE_3
-.raw 'T' 'h' 'e' 'n' ' ' 'W' 'h' 'a' 'c' 'k' ' ' 'm' 'o' 'l' 'e' 's' 0
+.raw 'E' ':' 'H' 'a' 'r' 'd' ' ' ' ' ' ' ' ' 'T' 'o' ' ' 'S' 't' 'a' 'r' 't' 0
 
 !GAMEOVER_LINE_0
 .raw 'G' 'A' 'M' 'E' ' ' 'O' 'V' 'E' 'R' 0

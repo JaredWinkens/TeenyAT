@@ -1,3 +1,12 @@
+; DVD Screensaver program for the TeenyAT LCD Screen
+; Author: Jared Winkens
+; Description:
+;   A small rectangle bounces around the LCD. Press W to cycle its color.
+;   Bounce reflections include slight angle changes so the path is less repetitive.
+
+; Controls:
+;   W = advance color
+
 ; TeenyAT Constants
 .const PORT_A_DIR   0x8000
 .const PORT_B_DIR   0x8001
@@ -31,12 +40,13 @@
 .const SCREEN_MAX 63
 .const RECT_LAST 4
 .const MAX_POS 59
-.const FRAME_DELAY 3000
+.const POS_RANGE 60
+.const FRAME_DELAY 7000
 .const RECT_COLOR_START 1200
 .const COLOR_STEP 271
-.const SPEED_ADDR 0x7000
+.const TMP0_ADDR 0x7001
 .const SPEED_MIN 1
-.const SPEED_MAX 4
+.const SPEED_MAX 3
 
 !main
 	; Draw only fills (no outline) for cleaner motion.
@@ -48,43 +58,38 @@
 	set rE, RECT_COLOR_START
 	str [STROKE], rE
 
-	; Initial speed magnitude.
-	set rE, SPEED_MIN
-	str [SPEED_ADDR], rE
+	; Randomize start position so runs do not repeat the same path.
+	lod rA, [RAND_BITS]
+	mod rA, POS_RANGE
+	lod rB, [RAND_BITS]
+	mod rB, POS_RANGE
 
-	; Rectangle state: rA=x, rB=y, rC=vx, rD=vy.
-	set rA, 10
-	set rB, 6
+	; Velocity starts at unit speed with randomized signs.
 	set rC, 1
 	set rD, 1
 
+	lod rE, [RAND_BITS]
+	and rE, 1
+	cmp rE, rZ
+	je !keep_start_vx
+	neg rC
+
+!keep_start_vx
+	lod rE, [RAND_BITS]
+	and rE, 1
+	cmp rE, rZ
+	je !keep_start_vy
+	neg rD
+
+!keep_start_vy
 !loop
-	; Keyboard speed control: W to speed up, S to slow down.
+	; Press W to cycle rectangle color.
 	lod rE, [KEY]
 	cmp rE, 'W'
-	je !speed_up
-	cmp rE, 'S'
-	je !speed_down
-	jmp !after_speed_input
+	jne !after_color_input
+	cal !next_color
 
-!speed_up
-	lod rE, [SPEED_ADDR]
-	cmp rE, SPEED_MAX
-	jge !after_speed_input
-	inc rE
-	str [SPEED_ADDR], rE
-	cal !apply_speed
-	jmp !after_speed_input
-
-!speed_down
-	lod rE, [SPEED_ADDR]
-	cmp rE, SPEED_MIN
-	jle !after_speed_input
-	dec rE
-	str [SPEED_ADDR], rE
-	cal !apply_speed
-
-!after_speed_input
+!after_color_input
 	; Clear update buffer to black.
 	str [X1], rZ
 	str [Y1], rZ
@@ -115,46 +120,57 @@
 	add rA, rC
 	add rB, rD
 
-	; Bounce on left wall.
+	; Bounce on left wall (reflect X direction).
 	cmp rA, 0
 	jg !check_x_max
 	set rA, 0
-	set rC, 1
-	cal !randomize_vy
-	cal !next_color
+	cmp rC, 0
+	jg !left_x_ok
+	neg rC
+
+!left_x_ok
+	cal !nudge_vy
 
 !check_x_max
-	; Bounce on right wall.
+	; Bounce on right wall (reflect X direction).
 	cmp rA, MAX_POS
 	jl !check_y_min
 	set rA, MAX_POS
-	set rC, -1
-	cal !randomize_vy
-	cal !next_color
+	cmp rC, 0
+	jl !right_x_ok
+	neg rC
+
+!right_x_ok
+	cal !nudge_vy
 
 !check_y_min
-	; Bounce on top wall.
+	; Bounce on top wall (reflect Y direction).
 	cmp rB, 0
 	jg !check_y_max
 	set rB, 0
-	set rD, 1
-	cal !randomize_vx
-	cal !next_color
+	cmp rD, 0
+	jg !top_y_ok
+	neg rD
+
+!top_y_ok
+	cal !nudge_vx
 
 !check_y_max
-	; Bounce on bottom wall.
+	; Bounce on bottom wall (reflect Y direction).
 	cmp rB, MAX_POS
 	jl !frame_delay
 	set rB, MAX_POS
-	set rD, -1
-	cal !randomize_vx
-	cal !next_color
+	cmp rD, 0
+	jl !bottom_y_ok
+	neg rD
+
+!bottom_y_ok
+	cal !nudge_vx
 
 !frame_delay
 	dly FRAME_DELAY
 	jmp !loop
 
-;--------------------
 ; Advances the rectangle color.
 !next_color
 	lod rE, [STROKE]
@@ -162,52 +178,64 @@
 	str [STROKE], rE
 	ret
 
-;--------------------
-; Randomize Y velocity to either +1 or -1.
-!randomize_vy
-	lod rE, [RAND_BITS]
-	and rE, 1
-	lod rD, [SPEED_ADDR]
-	cmp rE, rZ
-	je !randomize_vy_done
-	neg rD
-
-!randomize_vy_done
-	ret
-
-;--------------------
-; Randomize X velocity to either +1 or -1.
-!randomize_vx
-	lod rE, [RAND_BITS]
-	and rE, 1
-	lod rC, [SPEED_ADDR]
-	cmp rE, rZ
-	je !randomize_vx_done
-	neg rC
-
-!randomize_vx_done
-	ret
-
-;--------------------
-; Applies speed magnitude to current velocity signs.
-!apply_speed
-	cmp rC, 0
-	jg !apply_vx_pos
-	lod rC, [SPEED_ADDR]
-	neg rC
-	jmp !apply_vy
-
-!apply_vx_pos
-	lod rC, [SPEED_ADDR]
-
-!apply_vy
+; Nudge Y velocity magnitude by +/-1 while preserving sign.
+!nudge_vy
+	str [TMP0_ADDR], rC
 	cmp rD, 0
-	jg !apply_vy_pos
-	lod rD, [SPEED_ADDR]
-	neg rD
+	jg !nudge_vy_pos
+	set rC, rD
+	neg rC
+	cal !nudge_mag_rC
+	neg rC
+	set rD, rC
+	lod rC, [TMP0_ADDR]
 	ret
 
-!apply_vy_pos
-	lod rD, [SPEED_ADDR]
+!nudge_vy_pos
+	set rC, rD
+	cal !nudge_mag_rC
+	set rD, rC
+	lod rC, [TMP0_ADDR]
+	ret
+
+; Nudge X velocity magnitude by +/-1 while preserving sign.
+!nudge_vx
+	cmp rC, 0
+	jg !nudge_vx_pos
+	neg rC
+	cal !nudge_mag_rC
+	neg rC
+	ret
+
+!nudge_vx_pos
+	cal !nudge_mag_rC
+	ret
+
+; Nudge positive magnitude in rC up/down by 1, clamped to SPEED_MIN..SPEED_MAX.
+; This produces slight per-bounce angle variation.
+!nudge_mag_rC
+	lod rE, [RAND_BITS]
+	and rE, 1
+	cmp rE, rZ
+	je !nudge_mag_up
+
+!nudge_mag_down
+	cmp rC, SPEED_MIN
+	jle !nudge_mag_force_up
+	dec rC
+	ret
+
+!nudge_mag_up
+	cmp rC, SPEED_MAX
+	jge !nudge_mag_force_down
+	inc rC
+	ret
+
+!nudge_mag_force_up
+	inc rC
+	ret
+
+!nudge_mag_force_down
+	dec rC
 	ret
     
